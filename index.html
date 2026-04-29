@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>レジ締め Pro</title>
+    <style>
+        :root { --primary: #2d3748; --accent: #3182ce; --bg: #f8fafc; --border: #e2e8f0; --success: #48bb78; }
+        body { font-family: sans-serif; background: var(--bg); color: var(--primary); margin: 0; padding: 0; }
+        
+        /* 起動時の全画面オーバーレイ */
+        #login-overlay {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(45, 55, 72, 0.98); color: white;
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            z-index: 3000; transition: 0.5s;
+        }
+        #login-overlay.hidden { transform: translateY(-100%); opacity: 0; pointer-events: none; }
+        
+        .login-card {
+            background: white; color: var(--primary); padding: 30px;
+            border-radius: 15px; width: 90%; max-width: 400px; box-shadow: 0 10px 25px rgba(0,0,0,0.2);
+            text-align: center;
+        }
+
+        .config-box { margin-top: 20px; padding-top: 20px; border-top: 1px solid var(--border); font-size: 0.85rem; text-align: left; }
+        .staff-tag { display: flex; justify-content: space-between; background: #edf2f7; padding: 5px 10px; border-radius: 5px; margin-bottom: 5px; }
+
+        .main-content { padding: 20px; max-width: 900px; margin: auto; }
+        .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid var(--border); margin-bottom: 20px; }
+        
+        .layout { display: flex; flex-wrap: wrap; gap: 20px; }
+        .col { flex: 1; min-width: 320px; background: white; padding: 15px; border-radius: 10px; box-shadow: 0 2px 5px rgba(0,0,0,0.05); }
+        .input-row { display: flex; align-items: center; padding: 8px 0; border-bottom: 1px solid #f1f5f9; }
+        .label { width: 90px; font-weight: bold; }
+        input[type="number"] { width: 90px; padding: 8px; border: 1px solid #cbd5e0; border-radius: 5px; text-align: right; font-size: 1rem; }
+        .subtotal { flex: 1; text-align: right; font-weight: bold; }
+        
+        .total-box { background: #edf2f7; padding: 15px; border-radius: 8px; margin-top: 15px; font-weight: bold; }
+        #status-bar { position: fixed; top: 10px; right: 10px; padding: 5px 15px; border-radius: 20px; font-size: 0.8rem; z-index: 1000; display: none; }
+        
+        button { cursor: pointer; padding: 8px 12px; border-radius: 5px; border: none; font-weight: bold; }
+        .btn-primary { background: var(--accent); color: white; width: 100%; font-size: 1.1rem; margin-top: 10px; }
+        .btn-sub { background: #e2e8f0; font-size: 0.7rem; }
+    </style>
+</head>
+<body>
+
+<div id="login-overlay">
+    <div class="login-card">
+        <h2 style="margin-top:0;">レジ締め開始</h2>
+        <p>担当者を選択してください</p>
+        <select id="staff-select-login" style="width: 100%; font-size: 1.2rem; padding: 10px; margin-bottom: 10px;"></select>
+        <button class="btn-primary" onclick="login()">このIDで入力を始める</button>
+
+        <div class="config-box">
+            <strong style="display:block; margin-bottom:10px;">IDの管理（追加・削除）</strong>
+            <div style="display: flex; gap: 5px; margin-bottom: 10px;">
+                <input type="text" id="new-name" placeholder="新しい名前" style="flex:1; padding:5px;">
+                <button onclick="addStaff()" style="background:var(--success); color:white;">追加</button>
+            </div>
+            <div id="staff-list-config" style="max-height: 100px; overflow-y: auto;"></div>
+        </div>
+    </div>
+</div>
+
+<div id="status-bar"></div>
+
+<div class="main-content">
+    <div class="header">
+        <h1 style="font-size: 1.2rem;">レジ締め計算（自動保存）</h1>
+        <div>担当：<strong id="current-staff-display">---</strong> <button class="btn-sub" onclick="logout()">変更</button></div>
+    </div>
+
+    <div class="layout">
+        <div class="col">
+            <h3>現金内訳</h3>
+            <div id="cash-area">
+                <script>
+                    const units = [10000, 5000, 1000, 500, 100, 50, 10, 5, 1];
+                    units.forEach(u => {
+                        document.write(`
+                            <div class="input-row">
+                                <span class="label">${u.toLocaleString()}円</span>
+                                <input type="number" class="c-input" data-unit="${u}" placeholder="0" oninput="autoSave()">
+                                <div class="subtotal"><span class="c-sub">0</span></div>
+                            </div>
+                        `);
+                    });
+                </script>
+            </div>
+            <div class="total-box">現金 合計： <span id="res-cash">0</span> 円</div>
+        </div>
+
+        <div class="col">
+            <h3>キャッシュレス</h3>
+            <div class="input-row"><span class="label">QRコード</span><input type="number" id="v-q" oninput="autoSave()"></div>
+            <div class="input-row"><span class="label">クレジット</span><input type="number" id="v-c" oninput="autoSave()"></div>
+            <div class="input-row"><span class="label">PayPay</span><input type="number" id="v-p" oninput="autoSave()"></div>
+            <div class="input-row"><span class="label">Edy</span><input type="number" id="v-e" oninput="autoSave()"></div>
+            <div class="total-box" style="background:#ebf8ff;">非現金 合計： <span id="res-cl">0</span> 円</div>
+
+            <h3 style="margin-top:30px;">最終集計</h3>
+            <div class="total-box" style="background:var(--primary); color:white;">
+                <div style="display:flex; justify-content:space-between;"><span>売上 総合計</span><span id="res-all">0</span></div>
+                <div class="input-row" style="border:none;">
+                    <span class="label" style="color:white;">Z会計</span>
+                    <input type="number" id="v-z" style="border:none; width:120px;" oninput="autoSave()">
+                </div>
+                <div style="display:flex; justify-content:space-between; font-size:1.4rem; margin-top:10px; border-top:1px solid #4a5568; padding-top:10px;">
+                    <span>誤差</span><span id="res-diff">±0</span>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    // 指定された最新のウェブアプリURL
+    const WEB_APP_URL = "https://script.google.com/macros/s/AKfycbxSuUy3QNiwk_I9-x7tY_bZ2-XWSKNYrr4Ul8FZsoRYSOcNbB5KGD5ILIvfbUCpigmv/exec";
+    
+    let currentStaffID = "";
+    let staffs = JSON.parse(localStorage.getItem('regi_staff_list_v3') || '[]');
+
+    function login() {
+        const sel = document.getElementById('staff-select-login');
+        if(!sel.value) { alert("担当者を選択してください"); return; }
+        currentStaffID = sel.value;
+        document.getElementById('current-staff-display').innerText = currentStaffID;
+        document.getElementById('login-overlay').classList.add('hidden');
+    }
+
+    function logout() {
+        document.getElementById('login-overlay').classList.remove('hidden');
+    }
+
+    function updateStaffUI() {
+        const list = document.getElementById('staff-list-config');
+        const sel = document.getElementById('staff-select-login');
+        list.innerHTML = '';
+        sel.innerHTML = '<option value="">-- 未選択 --</option>';
+        staffs.forEach((s, i) => {
+            list.innerHTML += `<div class="staff-tag">${s} <span style="color:red; cursor:pointer;" onclick="delStaff(${i})">×</span></div>`;
+            sel.innerHTML += `<option value="${s}">${s}</option>`;
+        });
+        localStorage.setItem('regi_staff_list_v3', JSON.stringify(staffs));
+    }
+
+    function addStaff() {
+        const n = document.getElementById('new-name').value.trim();
+        if (n === "") return;
+        staffs.push(n);
+        document.getElementById('new-name').value = '';
+        updateStaffUI();
+    }
+
+    function delStaff(i) {
+        staffs.splice(i, 1);
+        updateStaffUI();
+    }
+
+    let timer = null;
+    function autoSave() {
+        let cashSum = 0;
+        document.querySelectorAll('.c-input').forEach(el => {
+            const val = (el.value * el.dataset.unit) || 0;
+            el.nextElementSibling.querySelector('.c-sub').innerText = val.toLocaleString();
+            cashSum += val;
+        });
+        document.getElementById('res-cash').innerText = cashSum.toLocaleString();
+
+        const q = +document.getElementById('v-q').value || 0, c = +document.getElementById('v-c').value || 0,
+              p = +document.getElementById('v-p').value || 0, e = +document.getElementById('v-e').value || 0;
+        const clSum = q + c + p + e;
+        document.getElementById('res-cl').innerText = clSum.toLocaleString();
+
+        const grand = cashSum + clSum;
+        const z = +document.getElementById('v-z').value || 0;
+        const diff = grand - z;
+
+        document.getElementById('res-all').innerText = grand.toLocaleString();
+        const dEl = document.getElementById('res-diff');
+        dEl.innerText = (diff > 0 ? "+" : "") + diff.toLocaleString();
+        dEl.style.color = diff === 0 ? "white" : (diff > 0 ? "#feb2b2" : "#90cdf4");
+
+        if (!currentStaffID) return;
+        
+        const status = document.getElementById('status-bar');
+        status.innerText = "同期中..."; 
+        status.style.display = "block";
+        status.style.background = "#fff";
+        status.style.color = "#333";
+
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+            const data = {
+                date: new Date().toLocaleDateString('ja-JP'),
+                staffID: currentStaffID,
+                cash: cashSum.toLocaleString(),
+                cl_total: clSum.toLocaleString(),
+                sales: grand.toLocaleString(),
+                z_val: z.toLocaleString(),
+                diff: dEl.innerText
+            };
+            
+            fetch(WEB_APP_URL, {
+                method: "POST",
+                mode: "no-cors",
+                body: JSON.stringify(data)
+            })
+            .then(() => {
+                status.innerText = "クラウド同期済み";
+                status.style.background = "#f0fff4";
+                setTimeout(() => { status.style.display = "none"; }, 2000);
+            })
+            .catch(() => {
+                status.innerText = "同期失敗";
+                status.style.background = "#fff5f5";
+            });
+        }, 1500);
+    }
+
+    updateStaffUI();
+</script>
+</body>
+</html>
